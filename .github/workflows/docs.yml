@@ -1,0 +1,45 @@
+name: Documentation CI and delivery
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master, ci/docs-delivery]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate tracked Markdown
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, subprocess
+          files = subprocess.check_output(['git', 'ls-files', '-z']).split(b'\0')
+          docs = [pathlib.Path(os.fsdecode(p)) for p in files if p.lower().endswith(b'.md')]
+          if pathlib.Path('README.md') not in docs:
+              raise SystemExit('Missing README.md')
+          for path in docs:
+              if path.is_symlink() or not path.read_text(encoding='utf-8-sig').strip():
+                  raise SystemExit(f'Empty document or symbolic link: {path}')
+              print(f'Checked {path}')
+          PY
+      - name: Build and verify guide archive
+        run: |
+          git archive --format=tar.gz -o guides.tar.gz HEAD -- . ':(exclude).github'
+          tar -tzf guides.tar.gz
+          tar -xOzf guides.tar.gz README.md | cmp - README.md
+      - name: Deliver verified guides from master
+        if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: guides-${{ github.sha }}
+          path: guides.tar.gz
+          if-no-files-found: error
+          retention-days: 30
